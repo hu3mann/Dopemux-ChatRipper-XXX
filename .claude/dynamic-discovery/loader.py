@@ -223,8 +223,6 @@ class ConstrainedDynamicLoader:
     def calculate_confidence(self, text: str, pattern: str) -> float:
         """Calculate pattern matching confidence"""
         text_lower = text.lower()
-        pattern_lower = pattern.lower()
-
         # Simple confidence calculation based on specificity
         confidence = 0.6  # Base confidence
 
@@ -401,7 +399,8 @@ async def main():
         activated_tools = await loader.discover_tools(request)
 
         if activated_tools:
-            print("Activated tools:"            for tool in activated_tools:
+            print("Activated tools:")
+            for tool in activated_tools:
                 print(f"  - {tool.tool_name} ({tool.capability})")
         else:
             print("No dynamic tools activated")
@@ -410,8 +409,8 @@ async def main():
 
     # Show usage stats
     stats = loader.get_usage_stats()
-    print("
-📊 Session Statistics:"    print(f"  - Activations: {stats['total_activations']}")
+    print("\n📊 Session Statistics:")
+    print(f"  - Activations: {stats['total_activations']}")
     print(f"  - Context Usage: {stats['current_context_usage']}")
     print(f"  - Dynamic Tools: {stats['dynamic_tools_loaded']}")
 

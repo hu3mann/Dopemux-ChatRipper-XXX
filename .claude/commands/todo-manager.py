@@ -8,7 +8,7 @@ import json
 import re
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass
@@ -184,12 +184,14 @@ class TodoManager:
                         status = status_match.group(1) if status_match else 'TODO'
                         content.append(f"- [{id_match.group(1)}] {title_match.group(1)} - {status}")
 
-                except Exception as e:
+                except Exception:
                     content.append(f"- Error reading {task_file.name}")
 
-        content.append("
----
-*This file is maintained automatically. Use `/todo-add`, `/todo-complete`, `/todo-priority` commands to manage tasks.*"        )
+        content.append(
+            "\n---\n"
+            "*This file is maintained automatically. Use `/todo-add`, `/todo-complete`, "
+            "`/todo-priority` commands to manage tasks.*"
+        )
 
         with open(self.active_file, 'w') as f:
             f.write('\n'.join(content))
@@ -308,8 +310,6 @@ class TodoManager:
 
                 # Simple count of recent completions
                 today = datetime.now().date()
-                week_ago = today - timedelta(days=7)
-
                 summary['completed_this_week'] = content.count(str(today.year))
                 summary['completed_today'] = content.count(str(today))
 

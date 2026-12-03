@@ -196,8 +196,8 @@ def migrate_tasks():
 
     print("✅ Migration Complete!")
     print(f"📊 Migrated {migrated_count} tasks")
-    print(f"📁 See .claude/todos/ for all migrated tasks")
-    print(f"📋 See .claude/todos/migration_summary.md for details")
+    print("📁 See .claude/todos/ for all migrated tasks")
+    print("📋 See .claude/todos/migration_summary.md for details")
 
     # Display priority breakdown
     print("\nPriority Breakdown:")

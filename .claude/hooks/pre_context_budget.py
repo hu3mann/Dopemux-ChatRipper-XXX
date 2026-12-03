@@ -2,6 +2,7 @@
 import sys
 import json
 import os
+import operator
 from datetime import datetime
 
 # Configuration
@@ -58,7 +59,7 @@ def record_usage(tool_name, tool_input, decision, reason):
         with open(patterns_file, 'w') as f:
             json.dump(patterns, f, indent=2)
             
-    except:
+    except BaseException:
         pass  # Silent fail - don't break hook execution
 
 def estimate_token_usage(tool_name, tool_input):
@@ -69,7 +70,7 @@ def estimate_token_usage(tool_name, tool_input):
     if "zen" in tool_lower:
         return 29000
     elif "task-master-ai" in tool_lower:
-        if tool_input.get("status") or tool_input.get("withSubtasks") == False:
+        if tool_input.get("status") or operator.eq(tool_input.get("withSubtasks"), False):
             return 1500  # Filtered
         return 6000  # Unfiltered
     elif "conport" in tool_lower:
@@ -96,7 +97,7 @@ def get_smart_suggestions(tool_name, tool_input):
     suggestions = []
     
     if "task-master-ai" in tool_name and "get_tasks" in tool_name:
-        if not tool_input.get("status") and tool_input.get("withSubtasks") != False:
+        if not tool_input.get("status") and operator.ne(tool_input.get("withSubtasks"), False):
             suggestions.append("💡 Add status=pending + withSubtasks=false to save ~15k tokens")
     
     if "conport" in tool_name and not any(k in tool_input for k in ("limit", "top_k")):
@@ -154,7 +155,7 @@ def main():
     elif "task-master-ai" in tool:
         if "get_tasks" in tool:
             # Block unlimited task dumps - require filtering
-            if not ti.get("status") and ti.get("withSubtasks") != False:
+            if not ti.get("status") and operator.ne(ti.get("withSubtasks"), False):
                 decision, reason = "ask", "Use status filter (pending/done) or withSubtasks=false for TaskMaster."
             # For unfiltered queries, enforce reasonable limits
             elif not any(k in ti for k in ("status", "withSubtasks")) and not ti.get("limit"):
