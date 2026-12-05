@@ -109,31 +109,38 @@ class TestPreToolGuard:
 
             # High risk commands
             high_risk_result = evaluate_adaptive_security("sudo rm -rf /", context)
-            assert high_risk_result[0] in ["deny", "ask"]
-            assert high_risk_result[2] >= 0.7  # High risk score
+            assert high_risk_result[0] == "deny"
+            assert high_risk_result[2] == pytest.approx(0.8)
 
             # Medium risk commands
             medium_risk_result = evaluate_adaptive_security("pip install requests", context)
-            assert medium_risk_result[0] in ["ask"]
-            assert 0.3 <= medium_risk_result[2] < 0.8
+            assert medium_risk_result[0] == "ask"
+            assert medium_risk_result[2] == pytest.approx(0.7)
 
             # Low risk commands
             low_risk_result = evaluate_adaptive_security("ls -la", context)
             assert low_risk_result[0] == "allow"
-            assert low_risk_result[2] < 0.2
+            assert low_risk_result[2] == pytest.approx(0.9)
 
     def test_evaluate_adaptive_security_context_awareness(self):
         """Test that adaptive security considers project context"""
         with patch('pre_tool_guard.ADAPTIVE_SECURITY', True):
             # Docker context should lower risk for docker commands
             docker_context = {"project_type": "docker"}
-            result = evaluate_adaptive_security("docker build .", docker_context)
-            assert result[2] < 0.5  # Risk should be reduced in Docker context
+            default_result = evaluate_adaptive_security("docker build .", {})
+            decision, reason, confidence = evaluate_adaptive_security("docker build .", docker_context)
+            assert reason != default_result[1]
+            assert decision == "allow"
+            assert "Low risk operation" in reason
+            assert confidence == pytest.approx(0.9)
 
             # Python context should consider pip installs differently
             python_context = {"project_type": "python"}
             result = evaluate_adaptive_security("pip install requests", python_context)
-            assert result[2] < 0.8  # Should be moderate, not extreme
+            decision, reason, confidence = result
+            assert decision == "ask"
+            assert "Moderate risk operation" in reason
+            assert confidence == pytest.approx(0.7)
 
     @patch.dict(os.environ, {"HOOKS_ENABLE_ADAPTIVE_SECURITY": "1"})
     def test_check_legitimate_patterns(self):

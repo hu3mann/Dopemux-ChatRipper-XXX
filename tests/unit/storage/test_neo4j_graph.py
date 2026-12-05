@@ -102,18 +102,17 @@ class TestNeo4jGraphStore:
     @pytest.fixture
     def mock_async_neo4j_driver(self):
         """Mock async Neo4j driver."""
-        driver = AsyncMock()
-        session = AsyncMock()
-        
-        # Mock async context manager for sessions
-        driver.session.return_value.__aenter__ = AsyncMock(return_value=session)
-        driver.session.return_value.__aexit__ = AsyncMock(return_value=None)
-        
-        # Mock async session.run results
-        async_result = AsyncMock()
-        async_result.__aiter__ = AsyncMock(return_value=iter([]))
-        session.run.return_value = async_result
-        
+        from neo4j import AsyncDriver, AsyncResult, AsyncSession
+
+        driver = MagicMock(spec=AsyncDriver)
+        session = MagicMock(spec=AsyncSession)
+        driver.session.return_value.__aenter__.return_value = session
+        driver.session.return_value.__aexit__.return_value = None
+
+        empty_result = MagicMock(spec=AsyncResult)
+        empty_result.__aiter__.return_value = []
+        session.run.return_value = empty_result
+
         return driver, session
 
     @pytest.fixture
@@ -152,22 +151,14 @@ class TestNeo4jGraphStore:
         
         store, session = graph_store
         
-        # Configure the mock driver's session context manager properly
-        session_context = AsyncMock()
-        session_context.__aenter__ = AsyncMock(return_value=session)
-        session_context.__aexit__ = AsyncMock(return_value=None)
-        mock_driver = AsyncMock()
-        mock_driver.session.return_value = session_context
-        
-        # Mock AsyncGraphDatabase.driver to return our configured mock driver
-        with patch.object(AsyncGraphDatabase, 'driver', return_value=mock_driver):
+        mock_driver = store.driver
+        with patch.object(AsyncGraphDatabase, "driver", return_value=mock_driver):
             await store.connect()
-            mock_driver.session.assert_called_with(database="neo4j")
-            session.run.assert_called_with("RETURN 1")
-        
-        # Test disconnection (now using the mock_driver)
+            mock_driver.session.assert_called_once_with(database="neo4j")
+            session.run.assert_awaited_once_with("RETURN 1")
+
         await store.disconnect()
-        mock_driver.close.assert_called_once()
+        mock_driver.close.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_async_session_context_management(self, graph_store):
@@ -175,38 +166,36 @@ class TestNeo4jGraphStore:
         store, session = graph_store
         
         # Mock a simple query
-        await store.get_conversation_graph("test_conv")
+        assert await store.get_conversation_graph("test_conv") is None
         
         # Verify async session context was used
         store.driver.session.assert_called_with(database="neo4j")
-        store.driver.session.return_value.__aenter__.assert_called()
-        store.driver.session.return_value.__aexit__.assert_called()
+        store.driver.session.return_value.__aenter__.assert_awaited_once()
+        store.driver.session.return_value.__aexit__.assert_awaited_once()
 
     @pytest.mark.asyncio 
     async def test_async_query_execution(self, graph_store):
         """Test that queries are properly awaited."""
         store, session = graph_store
         
-        # Mock query result with records
-        mock_records = [
+        from neo4j import AsyncResult
+
+        node_result = MagicMock(spec=AsyncResult)
+        node_result.__aiter__.return_value = [
             {"id": "node_1", "type": "chunk", "props": {"text": "test"}},
-            {"id": "node_2", "type": "chunk", "props": {"text": "test2"}}
+            {"id": "node_2", "type": "chunk", "props": {"text": "test2"}},
         ]
-        
-        async def mock_aiter():
-            for record in mock_records:
-                yield record
-        
-        session.run.return_value.__aiter__ = mock_aiter
-        
-        # Execute query
+        relationship_result = MagicMock(spec=AsyncResult)
+        relationship_result.__aiter__.return_value = []
+        session.run.side_effect = [node_result, relationship_result]
+
         result = await store.get_conversation_graph("test_conv")
-        
-        # Verify async run was called
-        session.run.assert_called()
-        
-        # Should handle empty results gracefully
-        assert result is None  # No nodes found in this mock
+
+        assert session.run.await_count == 2
+        assert all(call.kwargs == {"conv_id": "test_conv"} for call in session.run.await_args_list)
+        assert result is not None
+        assert [node.id for node in result.nodes] == ["node_1", "node_2"]
+        assert result.relationships == []
 
     @pytest.mark.asyncio
     async def test_configuration_integration(self):
@@ -260,7 +249,8 @@ class TestNeo4jGraphStore:
                 auth=("neo4j", "password"),
                 max_connection_lifetime=500,
                 max_connection_pool_size=75,
-                connection_timeout=20
+                connection_timeout=20,
+                connection_acquisition_timeout=60,
             )
 
     @pytest.mark.asyncio

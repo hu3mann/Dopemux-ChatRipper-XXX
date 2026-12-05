@@ -68,7 +68,7 @@ class TestPreContextBudget:
         """Test smart suggestions for TaskMaster optimization"""
         # Test with unlimited TaskMaster query
         input_data = {"withSubtasks": True}
-        suggestions = get_smart_suggestions("task-master-ai", input_data)
+        suggestions = get_smart_suggestions("mcp__task-master-ai__get_tasks", input_data)
 
         assert len(suggestions) > 0
         assert any("status=pending" in suggestion for suggestion in suggestions)
@@ -134,12 +134,12 @@ class TestPreContextBudget:
         assert output_data["decision"] == "allow"
         assert output_data["permissionDecisionReason"] == "Test token budget message"
 
-    def test_main_function_conport_strict_mode(self, capsys):
-        """Test main function enforces ConPort strict mode"""
+    def test_legacy_payload_conport_strict_mode(self, capsys):
+        """Check the strict ConPort branch with a normalized event."""
         mock_data = {
             "event": "PreToolUse",
-            "tool": "conport",
-            "toolInput": {"method": "get_active_context"}
+            "tool": "mcp__conport__get_active_context",
+            "toolInput": {}
         }
 
         with patch("sys.stdin.read", return_value=json.dumps(mock_data)), \
@@ -156,8 +156,8 @@ class TestPreContextBudget:
         """Test main function allows ConPort with proper limits"""
         mock_data = {
             "event": "PreToolUse",
-            "tool": "conport",
-            "toolInput": {"method": "search_decisions_fts", "limit": 5}
+            "tool": "mcp__conport__search_decisions_fts",
+            "toolInput": {"limit": 5}
         }
 
         with patch("sys.stdin.read", return_value=json.dumps(mock_data)), \
@@ -215,13 +215,13 @@ class TestPreContextBudget:
         assert output_data["decision"] == "ask"
         assert "Reduce Claude-Context results" in output_data["permissionDecisionReason"]
 
-    def test_main_function_taskmaster_optimization(self, capsys):
-        """Test main function enforces TaskMaster query optimization"""
+    def test_legacy_payload_taskmaster_optimization(self, capsys):
+        """Check that an unfiltered normalized query asks for a filter."""
         # Test unlimited TaskMaster query (no status filter)
         mock_data = {
             "event": "PreToolUse",
-            "tool": "task-master-ai",
-            "toolInput": {"method": "get_tasks"}
+            "tool": "mcp__task-master-ai__get_tasks",
+            "toolInput": {}
         }
 
         with patch("sys.stdin.read", return_value=json.dumps(mock_data)):
@@ -251,12 +251,12 @@ class TestPreContextBudget:
         assert output_data["decision"] == "ask"
         assert "Limit Zen context files" in output_data["permissionDecisionReason"]
 
-    def test_main_function_smart_suggestions_in_response(self, capsys):
-        """Test that smart suggestions are included in responses when enabled"""
+    def test_legacy_payload_appends_suggestion_on_allow(self, capsys):
+        """Check that an allowed event includes the applicable suggestion."""
         mock_data = {
             "event": "PreToolUse",
-            "tool": "task-master-ai",
-            "toolInput": {"method": "get_tasks", "withSubtasks": True}
+            "tool": "mcp__zen__chat",
+            "toolInput": {"prompt": "Summarize these notes"}
         }
 
         with patch("sys.stdin.read", return_value=json.dumps(mock_data)), \
@@ -266,9 +266,8 @@ class TestPreContextBudget:
         captured = capsys.readouterr()
         output_data = json.loads(captured.out.strip())
 
-        assert output_data["decision"] == "ask"
-        assert "💡" in output_data["permissionDecisionReason"]
-        assert "status=pending" in output_data["permissionDecisionReason"]
+        assert output_data["decision"] == "allow"
+        assert "Use continuation_id" in output_data["permissionDecisionReason"]
 
     def test_main_function_invalid_event_handling(self, capsys):
         """Test main function handles invalid events gracefully"""

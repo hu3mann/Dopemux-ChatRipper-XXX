@@ -75,8 +75,7 @@ class TestDashboard:
         assert format_tokens(2500) == "2.5k"
         assert format_tokens(100000) == "100.0k"
 
-    @patch('builtins.print')
-    def test_show_current_usage_green_status(self, mock_print, capsys):
+    def test_show_current_usage_green_status(self, capsys):
         """Test current usage display with green status"""
         metrics = {
             "current_session": {
@@ -92,8 +91,7 @@ class TestDashboard:
         captured = capsys.readouterr()
         assert "🟢 GOOD" in captured.out
 
-    @patch('builtins.print')
-    def test_show_current_usage_yellow_status(self, mock_print, capsys):
+    def test_show_current_usage_yellow_status(self, capsys):
         """Test current usage display with yellow status"""
         metrics = {
             "current_session": {
@@ -113,8 +111,7 @@ class TestDashboard:
         assert "🟡 MODERATE" in captured.out
         assert "zen: 29.0k tokens" in captured.out
 
-    @patch('builtins.print')
-    def test_show_current_usage_red_status(self, mock_print, capsys):
+    def test_show_current_usage_red_status(self, capsys):
         """Test current usage display with red status"""
         metrics = {
             "current_session": {
@@ -130,8 +127,7 @@ class TestDashboard:
         captured = capsys.readouterr()
         assert "🔴 HIGH" in captured.out
 
-    @patch('builtins.print')
-    def test_show_patterns_no_data(self, mock_print, capsys):
+    def test_show_patterns_no_data(self, capsys):
         """Test patterns display when no data is available"""
         with patch("dashboard.load_patterns", return_value={"sessions": []}):
             show_patterns()
@@ -139,8 +135,7 @@ class TestDashboard:
         captured = capsys.readouterr()
         assert "No patterns recorded yet" in captured.out
 
-    @patch('builtins.print')
-    def test_show_patterns_with_data(self, mock_print, capsys):
+    def test_show_patterns_with_data(self, capsys):
         """Test patterns display with usage data"""
         patterns = {
             "sessions": [
@@ -170,8 +165,7 @@ class TestDashboard:
         assert "zen: 2x" in captured.out
         assert "task-master-ai: 1x" in captured.out
 
-    @patch('builtins.print')
-    def test_show_optimization_suggestions_with_high_usage(self, mock_print, capsys):
+    def test_show_optimization_suggestions_with_high_usage(self, capsys):
         """Test optimization suggestions for high token usage sessions"""
         patterns = {
             "sessions": [
@@ -183,9 +177,9 @@ class TestDashboard:
                 },
                 {
                     "timestamp": "2025-01-01T12:05:00",
-                    "tool": "task-master-ai",
+                    "tool": "mcp__task-master-ai__get_tasks",
                     "input": {"withSubtasks": True},
-                    "estimated_tokens": 6000
+                    "estimated_tokens": 12000
                 },
                 {
                     "timestamp": "2025-01-01T12:10:00",
@@ -204,8 +198,7 @@ class TestDashboard:
         assert "🎯 Add limit=3-5" in captured.out
         assert "🎯 Limit Zen files" in captured.out
 
-    @patch('builtins.print')
-    def test_show_optimization_suggestions_no_patterns(self, mock_print, capsys):
+    def test_show_optimization_suggestions_no_patterns(self, capsys):
         """Test optimization suggestions when no patterns are found"""
         with patch("dashboard.load_patterns", return_value={"sessions": []}):
             show_optimization_suggestions()
