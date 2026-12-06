@@ -47,7 +47,7 @@ def show_security_summary():
     if recent_decisions:
         print("📊 Recent Security Decisions:")
         for decision in recent_decisions[-5:]:  # Last 5
-            timestamp = decision.get("timestamp", "")
+            decision.get("timestamp", "")
             cmd = decision.get("command", "Unknown")[:40]
             dec = decision.get("decision", "unknown")
             risk = decision.get("risk_score", 0)
@@ -79,7 +79,7 @@ def show_risk_analysis():
         avg_risk = sum(risk_scores) / len(risk_scores)
         max_risk = max(risk_scores)
         
-        print(f"Risk Assessment:")
+        print("Risk Assessment:")
         print(f"  Average Risk Score: {avg_risk:.2f}")
         print(f"  Maximum Risk Score: {max_risk:.2f}")
         print(f"  High Risk Commands (>0.7): {sum(1 for r in risk_scores if r > 0.7)}")

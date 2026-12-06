@@ -1,10 +1,11 @@
 """Tests for psychology-specialized embedding provider."""
 
 import pytest
-from unittest.mock import Mock, patch, AsyncMock
+from unittest.mock import Mock, AsyncMock
 import numpy as np
 from typing import List
 
+import chatx.embeddings.psychology as psychology
 from chatx.embeddings.psychology import PsychologyEmbeddingProvider
 from chatx.embeddings.base import EmbeddingConfig, ModelInfo
 
@@ -33,14 +34,29 @@ class TestPsychologyEmbeddingProvider:
         provider.cleanup = AsyncMock()
         return provider
 
-    def test_psychology_provider_can_be_instantiated(self, psychology_config):
-        """Test that PsychologyEmbeddingProvider can be created."""
-        from chatx.embeddings.psychology import PsychologyEmbeddingProvider
+    def test_psychology_provider_can_be_instantiated_with_optional_dependencies(self, monkeypatch):
+        """Test construction with injected optional dependency boundaries."""
+        monkeypatch.setattr(psychology, "TRANSFORMERS_AVAILABLE", True)
+        monkeypatch.setattr(psychology, "SentenceTransformer", Mock(), raising=False)
+        fake_detector = Mock(spec=psychology.HardwareDetector)
+        fake_detector.detect.return_value = Mock()
+        monkeypatch.setattr(psychology, "HardwareDetector", Mock(return_value=fake_detector))
+
         provider = PsychologyEmbeddingProvider()
         assert provider is not None
         assert hasattr(provider, 'model')
         assert hasattr(provider, 'config')
         assert hasattr(provider, 'hardware_info')
+        assert provider.model is None
+        assert provider.config is None
+        fake_detector.detect.assert_called_once_with()
+
+    def test_psychology_provider_requires_optional_dependencies(self, monkeypatch):
+        """Test the documented failure when embeddings extras are unavailable."""
+        monkeypatch.setattr(psychology, "TRANSFORMERS_AVAILABLE", False)
+
+        with pytest.raises(RuntimeError, match="sentence-transformers and torch are required"):
+            PsychologyEmbeddingProvider()
 
     @pytest.mark.asyncio
     async def test_psychology_embedding_loads_psychbert(self, mock_psychology_provider, psychology_config):

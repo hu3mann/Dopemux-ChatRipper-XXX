@@ -18,10 +18,10 @@ def analyze_task_scope(user_request: str, context_info: Dict[str, Any]) -> Dict[
     """
     
     # Extract task keywords from user request
-    task_keywords = extract_task_keywords(user_request)
+    extract_task_keywords(user_request)
     
     # Categorize context information
-    context_categories = {
+    _context_categories = {
         "project_specific": ["git_status", "file_contents", "branch_names", "test_files"],
         "tool_specific": ["claude_config", "mcp_servers", "slash_commands", "hooks"],
         "domain_specific": ["privacy", "security", "business_logic", "api_endpoints"],

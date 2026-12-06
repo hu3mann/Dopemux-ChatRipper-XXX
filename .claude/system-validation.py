@@ -159,7 +159,7 @@ class MCPSystemValidator:
             if missing_keys:
                 return {
                     'status': 'fail',
-                    'message': f'MCP config missing required keys',
+                    'message': 'MCP config missing required keys',
                     'details': f'Missing: {", ".join(missing_keys)}'
                 }
 
@@ -407,15 +407,13 @@ def main():
 
     print(f"Overall Status: {results['overall_status'].upper()}")
 
-    print("
-Test Results:")
+    print("\nTest Results:")
     for test_name, test_result in results['tests'].items():
         status_icon = {'pass': '✅', 'fail': '❌', 'warning': '⚠️', 'error': '🚫'}.get(test_result['status'], '❓')
         print(f"  {status_icon} {test_name}: {test_result['message']}")
 
     if results['recommendations']:
-        print("
-💡 Recommendations:")
+        print("\n💡 Recommendations:")
         for rec in results['recommendations']:
             print(f"  {rec}")
 

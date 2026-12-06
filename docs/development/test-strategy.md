@@ -33,6 +33,22 @@ Suites
 	•	Repeat runs identical (or cache hits) given same redacted inputs/seeds.
 	•	Artifacts existence: redaction_report.json, metrics logs, token ledger.
 
+MCP loader tests
+
+The shipped loader is `src/chatx/constrained_dynamic_loader.py`. Pytest explicitly skips
+the retained tests for the removed `src.chatx.mcp` package. Use the shipped loader and
+synthetic server configurations for new tests.
+
+Hook unit tests
+
+Use synthetic normalized events for the legacy hook handlers and fully qualified MCP
+tool names for dashboard fixtures. Adaptive security tests assert the decision and
+the returned confidence. Native Claude Code event handling requires its own
+integration validation.
+
+Aggregate statistics tests use synthetic data and controlled noise to check budget
+allocation, output shape, and nonnegative count post-processing.
+
 Coverage & Quality Gates
 	•	New code ≥ 90% coverage; mypy clean; lint clean.
 	•	Performance smoke: ingest ≥ 5k msgs/min (dev laptop), local enrich p95 ≤ 250 ms/msg (quantized), per NON_FUNCTIONAL.md.

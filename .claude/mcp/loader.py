@@ -83,7 +83,7 @@ class ConstrainedDynamicLoader:
         self.failed_activations = 0
         self.tokens_saved = 0
 
-        logger.info(f"ConstrainedDynamicLoader initialized for Claude Code")
+        logger.info("ConstrainedDynamicLoader initialized for Claude Code")
 
     def get_matching_servers(self, context: Dict[str, Any]) -> List[Any]:
         """

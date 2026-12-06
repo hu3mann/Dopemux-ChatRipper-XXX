@@ -14,7 +14,6 @@ def validate_system():
     print("=" * 40)
 
     project_root = Path('.')
-    claude_dir = project_root / '.claude'
     issues = []
     successes = []
 

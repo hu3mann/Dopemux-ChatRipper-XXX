@@ -1,5 +1,6 @@
 """Tests for differential privacy mechanisms."""
 
+import numpy as np
 import pytest
 from src.chatx.privacy.differential_privacy import (
     DifferentialPrivacyEngine, 
@@ -95,7 +96,7 @@ class TestDifferentialPrivacy:
         assert len(result.value) == 3
         assert all(count >= 0 for count in result.value)  # Non-negative
     
-    def test_generate_privacy_safe_summary_basic(self):
+    def test_generate_privacy_safe_summary_basic(self, monkeypatch):
         """Test basic privacy-safe summary generation with differential privacy."""
         policy = PrivacyPolicy(enable_differential_privacy=True, dp_epsilon=1.0)
         shield = PolicyShield(policy=policy)
@@ -106,14 +107,24 @@ class TestDifferentialPrivacy:
             {'chunk_id': '3', 'text': 'Another test', 'meta': {'labels_coarse': ['friendly', 'informative']}},
         ]
         
-        # Test privacy-safe summary generation
+        # Pin the noise to verify query-budget arithmetic and output structure.
+        # This does not establish an end-to-end privacy guarantee.
+        observed_scales = []
+
+        def fixed_laplace_noise(scale, size=None):
+            observed_scales.append((scale, size))
+            return scale / 4
+
+        monkeypatch.setattr(shield.dp_engine, "_generate_laplace_noise", fixed_laplace_noise)
+
+        # Test deterministic summary generation
         summary = shield.generate_privacy_safe_summary(test_chunks, include_label_distribution=True)
         
         # Verify basic structure
         assert summary['privacy_method'] == 'differential_privacy'
         assert summary['privacy_parameters']['epsilon'] == 1.0
         assert summary['privacy_parameters']['delta'] == 1e-6
-        assert summary['privacy_parameters']['noise_calibrated'] == True
+        assert summary['privacy_parameters']['noise_calibrated'] is True
         
         # Verify statistical fields
         assert 'total_chunks' in summary
@@ -126,9 +137,13 @@ class TestDifferentialPrivacy:
         assert 'label_distribution' in summary
         assert isinstance(summary['label_distribution'], dict)
         
-        # Verify privacy guarantees - values should be noisy but reasonable
-        assert 2.0 <= summary['total_chunks'] <= 4.0  # Should be close to 3 with noise
-        assert summary['avg_chunk_length'] > 0
+        # Two summary queries plus four distinct-label queries split epsilon evenly.
+        assert observed_scales == [(6.0, None)] * 6
+        assert summary['total_chunks'] == 4.5
+        assert summary['avg_chunk_length'] == pytest.approx(36.5 / 3)
+        assert set(summary['label_distribution']) == {
+            'friendly', 'positive', 'neutral', 'informative'
+        }
     
     def test_generate_privacy_safe_summary_no_labels(self):
         """Test privacy-safe summary generation without label distribution."""
@@ -192,8 +207,7 @@ class TestDifferentialPrivacy:
         assert 'privacy_parameters' not in summary
     
     def test_generate_privacy_safe_summary_deterministic(self):
-        """Test that privacy-safe summary generation is deterministic with fixed seed."""
-        # Create two shields with same salt for deterministic behavior
+        """Test reproducibility when both summaries use the same explicit seed."""
         policy = PrivacyPolicy(enable_differential_privacy=True, dp_epsilon=1.0)
         
         test_chunks = [
@@ -201,17 +215,48 @@ class TestDifferentialPrivacy:
             {'chunk_id': '2', 'text': 'Another test', 'meta': {'labels_coarse': ['test', 'demo']}},
         ]
         
-        # Test with same salt for deterministic results
         shield1 = PolicyShield(policy=policy)
         shield2 = PolicyShield(policy=policy)
+        shield1.dp_engine = DifferentialPrivacyEngine(random_seed=42)
+        shield2.dp_engine = DifferentialPrivacyEngine(random_seed=42)
         
-        summary1 = shield1.generate_privacy_safe_summary(test_chunks)
-        summary2 = shield2.generate_privacy_safe_summary(test_chunks)
+        summary1 = shield1.generate_privacy_safe_summary(test_chunks, include_label_distribution=False)
+        summary2 = shield2.generate_privacy_safe_summary(test_chunks, include_label_distribution=False)
         
-        # Results should be very similar (allowing for minor floating point differences)
-        assert abs(summary1['total_chunks'] - summary2['total_chunks']) < 0.1
+        # Compare data fields only; timestamps are generated independently.
+        assert summary1['total_chunks'] == summary2['total_chunks']
+        assert summary1['avg_chunk_length'] == summary2['avg_chunk_length']
         assert summary1['privacy_method'] == summary2['privacy_method']
         assert summary1['privacy_parameters']['epsilon'] == summary2['privacy_parameters']['epsilon']
+        assert summary1['privacy_parameters']['delta'] == summary2['privacy_parameters']['delta']
+        assert set(summary1) == set(summary2)
+        assert 'label_distribution' not in summary1
+
+    def test_count_and_histogram_floor_negative_noisy_values(self, monkeypatch):
+        """Test nonnegative post-processing using deterministic negative noise."""
+        engine = DifferentialPrivacyEngine(random_seed=42)
+
+        def negative_laplace_noise(scale, size=None):
+            if size is None:
+                return -100.0
+            return np.full(size, -100.0)
+
+        monkeypatch.setattr(engine, "_generate_laplace_noise", negative_laplace_noise)
+        budget = PrivacyBudget(epsilon=1.0)
+
+        count = engine.count_query(
+            [{'id': 1}, {'id': 2}], StatisticalQuery('count', 'id'), budget
+        )
+        histogram = engine.histogram_query(
+            [{'score': 0.25}, {'score': 1.25}],
+            StatisticalQuery('histogram', 'score', bin_config={'bins': [0, 1, 2]}),
+            budget,
+        )
+
+        assert count.value == 0.0
+        assert count.noise_scale == 1.0
+        assert histogram.value == [0.0, 0.0]
+        assert histogram.noise_scale == 2.0
     
     def test_privacy_budget_tracking(self):
         """Test privacy budget tracking functionality."""
@@ -246,3 +291,20 @@ class TestDifferentialPrivacy:
         
         # Results should be identical with same seed
         assert abs(result1.value - result2.value) < 1e-10
+
+    def test_histogram_preserves_positive_noisy_bin_values(self, monkeypatch):
+        """Check synthetic histogram arithmetic above the nonnegative floor."""
+        engine = DifferentialPrivacyEngine(random_seed=42)
+        monkeypatch.setattr(
+            engine, "_generate_laplace_noise",
+            lambda scale, size=None: np.full(size, 0.5),
+        )
+
+        result = engine.histogram_query(
+            [{'score': 0.25}, {'score': 1.25}],
+            StatisticalQuery('histogram', 'score', bin_config={'bins': [0, 1, 2]}),
+            PrivacyBudget(epsilon=1.0),
+        )
+
+        assert result.value == [1.5, 1.5]
+        assert result.noise_scale == 2.0

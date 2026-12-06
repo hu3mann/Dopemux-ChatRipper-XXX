@@ -20,7 +20,8 @@ def out(decision, reason):
 def is_sensitive(path: str) -> bool:
     low = (path or "").lower()
     for pat in SENSITIVE_PATH_PATTERNS:
-        if re.search(pat, low): return True
+        if re.search(pat, low):
+            return True
     return False
 
 def build_context():
@@ -122,7 +123,7 @@ def record_security_decision(command, decision, reason, risk_score=0.0):
         with open(audit_file, 'w') as f:
             json.dump(audit_data, f, indent=2)
             
-    except:
+    except BaseException:
         pass  # Silent fail
 
 def check_legitimate_patterns(command):
@@ -196,22 +197,26 @@ def main():
         # Fallback to original security rules
         if BLOCK_SUDO and re.search(r"(^|\s)sudo(\s|$)", low): 
             record_security_decision(cmd, "deny", "'sudo' not permitted")
-            out("deny","🚫 'sudo' not permitted."); return
+            out("deny","🚫 'sudo' not permitted.")
+            return
             
         if BLOCK_RM and re.search(r"(^|\s)rm(\s|-)", low): 
             record_security_decision(cmd, "ask", "'rm' detected - destructive action")
-            out("ask","⚠️ 'rm' detected. Confirm destructive action."); return
+            out("ask","⚠️ 'rm' detected. Confirm destructive action.")
+            return
             
         if DISABLE_NETWORK and any(w in low for w in ["curl ","wget ","pip install","npm install"]):
             record_security_decision(cmd, "ask", "Network install detected")
-            out("ask","⚠️ Network installs disabled by default. Confirm or use a lockfile."); return
+            out("ask","⚠️ Network installs disabled by default. Confirm or use a lockfile.")
+            return
     
     # Handle file operations
     elif tool in {"read","readfile","read_file"}:
         p = (ti.get("file_path") or ti.get("path") or "").strip()
         if p and is_sensitive(p): 
             record_security_decision(f"read {p}", "deny", f"Sensitive file access: {p}")
-            out("deny", f"🚫 Reading sensitive file '{p}' not permitted."); return
+            out("deny", f"🚫 Reading sensitive file '{p}' not permitted.")
+            return
             
     elif tool in {"write","writefile","write_file"}:
         p = (ti.get("file_path") or ti.get("path") or "").strip()
@@ -219,11 +224,13 @@ def main():
         
         if p.endswith(("package.json","pyproject.toml","requirements.txt","poetry.lock")):
             record_security_decision(f"write {p}", "ask", "Dependency manifest change")
-            out("ask","⚠️ Dependency manifest change detected. Confirm rationale."); return
+            out("ask","⚠️ Dependency manifest change detected. Confirm rationale.")
+            return
             
         if len(content) > 200_000: 
             record_security_decision(f"write {p}", "ask", f"Large write {len(content)} bytes")
-            out("ask","⚠️ Large write (>200KB). Confirm intent."); return
+            out("ask","⚠️ Large write (>200KB). Confirm intent.")
+            return
     
     # Default allow with logging
     record_security_decision(f"{tool}", "allow", "Default allow")

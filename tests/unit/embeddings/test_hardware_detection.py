@@ -1,8 +1,10 @@
 """Tests for hardware detection functionality."""
 
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+from types import SimpleNamespace
+from unittest.mock import Mock
 
+import chatx.embeddings.hardware as hardware
 from chatx.embeddings.hardware import (
     HardwareDetector,
     HardwareInfo,
@@ -11,19 +13,37 @@ from chatx.embeddings.hardware import (
 )
 
 
+@pytest.fixture
+def optional_hardware_modules(monkeypatch):
+    """Inject shape-compatible optional modules without installing them."""
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(
+            is_available=Mock(return_value=False),
+            device_count=Mock(return_value=0),
+        ),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=Mock(return_value=False))),
+    )
+    fake_psutil = SimpleNamespace(
+        virtual_memory=Mock(return_value=SimpleNamespace(total=8 * 1024**3)),
+        cpu_count=Mock(return_value=4),
+    )
+    monkeypatch.setattr(hardware, "torch", fake_torch, raising=False)
+    monkeypatch.setattr(hardware, "psutil", fake_psutil, raising=False)
+    monkeypatch.setattr(hardware, "TORCH_AVAILABLE", True)
+    monkeypatch.setattr(hardware, "PSUTIL_AVAILABLE", True)
+    return fake_torch, fake_psutil
+
+
 class TestHardwareDetector:
     """Test HardwareDetector functionality."""
     
-    @patch('chatx.embeddings.hardware.torch.cuda.is_available')
-    @patch('chatx.embeddings.hardware.torch.backends.mps.is_available')
-    @patch('chatx.embeddings.hardware.psutil.virtual_memory')
-    @patch('chatx.embeddings.hardware.psutil.cpu_count')
-    def test_detect_apple_silicon(self, mock_cpu_count, mock_memory, mock_mps, mock_cuda):
+    def test_detect_apple_silicon(self, optional_hardware_modules):
         """Test detection on Apple Silicon Mac."""
-        mock_cuda.return_value = False
-        mock_mps.return_value = True
-        mock_memory.return_value = Mock(total=17179869184)  # 16GB
-        mock_cpu_count.return_value = 8
+        fake_torch, fake_psutil = optional_hardware_modules
+        fake_torch.cuda.is_available.return_value = False
+        fake_torch.backends.mps.is_available.return_value = True
+        fake_psutil.virtual_memory.return_value = SimpleNamespace(total=16 * 1024**3)
+        fake_psutil.cpu_count.return_value = 8
         
         detector = HardwareDetector()
         info = detector.detect()
@@ -34,18 +54,14 @@ class TestHardwareDetector:
         assert info.cpu_cores == 8
         assert info.recommended_device == "mps"
     
-    @patch('chatx.embeddings.hardware.torch.cuda.is_available')
-    @patch('chatx.embeddings.hardware.torch.backends.mps.is_available')  
-    @patch('chatx.embeddings.hardware.torch.cuda.device_count')
-    @patch('psutil.virtual_memory')
-    @patch('psutil.cpu_count')
-    def test_detect_cuda_system(self, mock_cpu_count, mock_memory, mock_device_count, mock_mps, mock_cuda):
+    def test_detect_cuda_system(self, optional_hardware_modules):
         """Test detection on CUDA-enabled system."""
-        mock_cuda.return_value = True
-        mock_mps.return_value = False
-        mock_device_count.return_value = 1
-        mock_memory.return_value = Mock(total=34359738368)  # 32GB
-        mock_cpu_count.return_value = 16
+        fake_torch, fake_psutil = optional_hardware_modules
+        fake_torch.cuda.is_available.return_value = True
+        fake_torch.cuda.device_count.return_value = 1
+        fake_torch.backends.mps.is_available.return_value = False
+        fake_psutil.virtual_memory.return_value = SimpleNamespace(total=32 * 1024**3)
+        fake_psutil.cpu_count.return_value = 16
         
         detector = HardwareDetector()
         info = detector.detect()
@@ -56,16 +72,13 @@ class TestHardwareDetector:
         assert info.cpu_cores == 16
         assert info.recommended_device == "cuda"
     
-    @patch('chatx.embeddings.hardware.torch.cuda.is_available')
-    @patch('chatx.embeddings.hardware.torch.backends.mps.is_available')
-    @patch('chatx.embeddings.hardware.psutil.virtual_memory')
-    @patch('chatx.embeddings.hardware.psutil.cpu_count')
-    def test_detect_cpu_only(self, mock_cpu_count, mock_memory, mock_mps, mock_cuda):
+    def test_detect_cpu_only(self, optional_hardware_modules):
         """Test detection on CPU-only system."""
-        mock_cuda.return_value = False
-        mock_mps.return_value = False
-        mock_memory.return_value = Mock(total=8589934592)  # 8GB
-        mock_cpu_count.return_value = 4
+        fake_torch, fake_psutil = optional_hardware_modules
+        fake_torch.cuda.is_available.return_value = False
+        fake_torch.backends.mps.is_available.return_value = False
+        fake_psutil.virtual_memory.return_value = SimpleNamespace(total=8 * 1024**3)
+        fake_psutil.cpu_count.return_value = 4
         
         detector = HardwareDetector()
         info = detector.detect()
@@ -76,12 +89,11 @@ class TestHardwareDetector:
         assert info.cpu_cores == 4
         assert info.recommended_device == "cpu"
     
-    @patch('chatx.embeddings.hardware.torch.cuda.is_available')
-    @patch('chatx.embeddings.hardware.torch.backends.mps.is_available')
-    def test_detect_handles_exceptions(self, mock_mps, mock_cuda):
+    def test_detect_handles_exceptions(self, optional_hardware_modules):
         """Test graceful handling of detection exceptions."""
-        mock_cuda.side_effect = RuntimeError("CUDA error")
-        mock_mps.side_effect = RuntimeError("MPS error")
+        fake_torch, _ = optional_hardware_modules
+        fake_torch.cuda.is_available.side_effect = RuntimeError("CUDA error")
+        fake_torch.backends.mps.is_available.side_effect = RuntimeError("MPS error")
         
         detector = HardwareDetector()
         info = detector.detect()
@@ -92,6 +104,19 @@ class TestHardwareDetector:
         assert info.recommended_device == "cpu"
         assert info.memory_gb > 0
         assert info.cpu_cores > 0
+
+    def test_missing_optional_modules_uses_conservative_defaults(self, monkeypatch):
+        """Test missing optional imports keep the CPU fallback usable."""
+        monkeypatch.setattr(hardware, "TORCH_AVAILABLE", False)
+        monkeypatch.setattr(hardware, "PSUTIL_AVAILABLE", False)
+
+        info = HardwareDetector().detect()
+
+        assert info.has_cuda is False
+        assert info.has_mps is False
+        assert info.memory_gb == 8.0
+        assert info.cpu_cores == 4
+        assert info.recommended_device == "cpu"
 
 
 class TestOptimalDevice:

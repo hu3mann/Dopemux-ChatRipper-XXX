@@ -8,10 +8,12 @@ import json
 import re
 import os
 import sys
-from datetime import datetime, timedelta
+import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass
+from functools import wraps
 
 @dataclass
 class TodoTask:
@@ -39,6 +41,19 @@ class TodoTask:
             self.created = datetime.now().isoformat()
         if not self.updated:
             self.updated = datetime.now().isoformat()
+
+def serialized_write(method):
+    """Serialize cooperating task-manager writers for the whole operation."""
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        try:
+            import fcntl
+        except ImportError as e:
+            raise RuntimeError('Task writes require Unix advisory file locking') from e
+        with open(self.todos_dir / '.todo-manager.lock', 'a') as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            return method(self, *args, **kwargs)
+    return locked
 
 class TodoManager:
     def __init__(self):
@@ -100,10 +115,18 @@ class TodoManager:
             print(f"Error parsing task markdown: {e}")
             return None
 
+    @serialized_write
     def add_task(self, title: str, priority: str = "medium", description: str = "",
                  dependencies: List[str] = None, context: str = "") -> TodoTask:
         """Add new task"""
+        priority = priority.lower()
+        if priority not in {'high', 'medium', 'low'}:
+            raise ValueError("Priority must be high, medium, or low")
         task_id = self._get_timestamp_id()
+        filename = self._task_filename(task_id)
+        if any((self.todos_dir / directory / filename).exists()
+               for directory in ('high', 'medium', 'low', 'completed', 'backlog')):
+            raise FileExistsError(f"Task ID already exists: {task_id}")
         task = TodoTask(
             id=task_id,
             title=title,
@@ -156,8 +179,28 @@ class TodoManager:
 - **Tags**: {task.priority}, {task.context}, todo
 """
 
-        with open(filepath, 'w') as f:
-            f.write(content)
+        self._write_task_markdown(filepath, content, replace=False)
+
+    @staticmethod
+    def _write_task_markdown(path: Path, content: str, *, replace: bool):
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as f:
+                temporary = Path(f.name)
+                f.write(content)
+            if replace:
+                os.replace(temporary, path)
+            else:
+                os.link(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _task_filename(task_id: str) -> str:
+        if not re.fullmatch(r'[A-Za-z0-9_:-]+', task_id):
+            raise ValueError('Invalid task ID')
+        return f"task_{task_id.replace('-', '_').replace(':', '_')}.md"
 
     def _update_active_file(self):
         """Update the main active.md file with current tasks"""
@@ -184,86 +227,86 @@ class TodoManager:
                         status = status_match.group(1) if status_match else 'TODO'
                         content.append(f"- [{id_match.group(1)}] {title_match.group(1)} - {status}")
 
-                except Exception as e:
+                except Exception:
                     content.append(f"- Error reading {task_file.name}")
 
-        content.append("
----
-*This file is maintained automatically. Use `/todo-add`, `/todo-complete`, `/todo-priority` commands to manage tasks.*"        )
+        content.append(
+            "\n---\n"
+            "*This file is maintained automatically. Use `/todo-add`, `/todo-complete`, "
+            "`/todo-priority` commands to manage tasks.*"
+        )
 
-        with open(self.active_file, 'w') as f:
-            f.write('\n'.join(content))
+        self._write_task_markdown(self.active_file, '\n'.join(content), replace=True)
 
+    @serialized_write
     def complete_task(self, task_id: str) -> bool:
-        """Mark task as completed and move to archive"""
+        """Complete an active task, or repair the summary for an archived one."""
         task = self.find_task_by_id(task_id)
         if not task:
             print(f"❌ Task {task_id} not found")
             return False
-
-        # Move task file to completed
-        self._move_task_file(task, 'completed')
-
-        # Update status in task object
-        task.status = 'DONE'
-        task.updated = datetime.now().isoformat()
-
-        # Update completed.md
-        self._update_completed_file(task)
-
-        # Remove from active.md
-        self._update_active_file()
-
+        filename = self._task_filename(task.id)
+        archived = self.todos_dir / 'completed' / filename
+        try:
+            if archived.exists():
+                if task.status != 'COMPLETED':
+                    raise ValueError('Archived task does not have completed status')
+            elif not self._move_task_file(task, 'completed'):
+                return False
+            self._update_completed_file(task)
+            self._update_active_file()
+        except (OSError, ValueError) as e:
+            print(f"❌ Could not complete task: {e}")
+            return False
         print(f"✅ Completed task: {task.title} (ID: {task.id})")
         return True
 
-    def _move_task_file(self, task: TodoTask, new_status: str):
-        """Move task file to appropriate directory"""
-        old_priority_dir = self.todos_dir / task.priority
-        new_dir = self.todos_dir / 'completed' if new_status == 'completed' else self.todos_dir / new_status
-
-        if not new_dir.exists():
-            new_dir.mkdir(exist_ok=True)
-
-        old_file = old_priority_dir / f"task_{task.id.replace('-', '_').replace(':', '_')}.md"
-        new_file = new_dir / f"task_{task.id.replace('-', '_').replace(':', '_')}.md"
-
-        if old_file.exists():
-            import shutil
-            shutil.move(str(old_file), str(new_file))
-
-            # Update task content with completion
-            with open(new_file, 'r') as f:
-                content = f.read()
-
-            completion_note = f"\n### Completion Notes\n- **Completed**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n- **Status**: {new_status.upper()}\n"
-
-            # Replace status line
-            content = re.sub(r'- \*\*Status\*\*: .*', f'- **Status**: {new_status.upper()}', content)
-
-            with open(new_file, 'w') as f:
-                f.write(content + completion_note)
+    def _move_task_file(self, task: TodoTask, destination: str) -> bool:
+        """Copy to a new path without overwriting, then remove the source."""
+        priorities = {'high', 'medium', 'low'}
+        if task.priority not in priorities or destination not in priorities | {'completed'}:
+            print('❌ Invalid task priority or destination')
+            return False
+        filename = self._task_filename(task.id)
+        source = self.todos_dir / task.priority / filename
+        target_dir = self.todos_dir / destination
+        target = target_dir / filename
+        if not source.is_file():
+            print(f"❌ Task source missing: {source}")
+            return False
+        content = source.read_text()
+        if destination == 'completed':
+            content, count = re.subn(r'(?m)^- \*\*Status\*\*: .*$', '- **Status**: COMPLETED', content, count=1)
+            if count != 1:
+                raise ValueError('Task status is missing')
+            content += f"\n### Completion Notes\n- **Completed**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n- **Status**: COMPLETED\n"
+        else:
+            content, count = re.subn(r'(?m)^- \*\*Priority\*\*: .*$', f'- **Priority**: {destination.title()}', content, count=1)
+            if count != 1:
+                raise ValueError('Task priority is missing')
+        target_dir.mkdir(exist_ok=True)
+        self._write_task_markdown(target, content, replace=False)
+        try:
+            source.unlink()
+        except OSError:
+            target.unlink()
+            raise
+        return True
 
     def _update_completed_file(self, task: TodoTask):
-        """Update completed.md with newly completed task"""
-        try:
-            if self.completed_file.exists():
-                with open(self.completed_file, 'r') as f:
-                    content = f.read()
-            else:
-                content = "# Completed Tasks\n\n## Today\n<!-- Tasks completed today will appear here -->\n\n## This Week\n<!-- Tasks completed this week will appear here -->\n\n## This Month\n<!-- Tasks completed this month will appear here -->\n"
-
-            today_section = f"\n### {datetime.now().strftime('%Y-%m-%d')}\n- [{task.id}] {task.title} - {task.priority.title()} priority"
-
-            # Insert after "Today" section
-            content = content.replace("## Today\n<!-- Tasks completed today will appear here -->",
-                                    f"## Today{today_section}\n<!-- Tasks completed today will appear here -->")
-
-            with open(self.completed_file, 'w') as f:
-                f.write(content)
-
-        except Exception as e:
-            print(f"Warning: Could not update completed file: {e}")
+        """Record each completed ID once, retaining existing summary content."""
+        if self.completed_file.exists():
+            content = self.completed_file.read_text()
+        else:
+            content = "# Completed Tasks\n\n## Today\n<!-- Tasks completed today will appear here -->\n\n## This Week\n<!-- Tasks completed this week will appear here -->\n\n## This Month\n<!-- Tasks completed this month will appear here -->\n"
+        if re.search(r'(?m)^- \[' + re.escape(task.id) + r'\] ', content):
+            return
+        marker = "## Today\n"
+        if marker not in content:
+            raise ValueError('Completed summary is missing the Today section')
+        entry = f"### {datetime.now().strftime('%Y-%m-%d')}\n- [{task.id}] {task.title} - {task.priority.title()} priority\n"
+        content = content.replace(marker, marker + entry, 1)
+        self._write_task_markdown(self.completed_file, content, replace=True)
 
     def find_task_by_id(self, task_id: str) -> Optional[TodoTask]:
         """Find task by ID across all directories"""
@@ -276,7 +319,7 @@ class TodoManager:
                     with open(task_file, 'r') as f:
                         content = f.read()
 
-                    if f'- **ID**: {task_id}' in content:
+                    if f'- **ID**: {task_id}' in content.splitlines():
                         return self._parse_task_markdown(content)
                 except Exception:
                     continue
@@ -308,8 +351,6 @@ class TodoManager:
 
                 # Simple count of recent completions
                 today = datetime.now().date()
-                week_ago = today - timedelta(days=7)
-
                 summary['completed_this_week'] = content.count(str(today.year))
                 summary['completed_today'] = content.count(str(today))
 
@@ -319,27 +360,32 @@ class TodoManager:
 
         return summary
 
+    @serialized_write
     def update_task_priority(self, task_id: str, new_priority: str) -> bool:
-        """Update task priority and move to appropriate directory"""
+        """Move an active task without changing its status or notes."""
+        new_priority = new_priority.lower()
+        if new_priority not in {'high', 'medium', 'low'}:
+            print('❌ Priority must be high, medium, or low')
+            return False
         task = self.find_task_by_id(task_id)
         if not task:
             print(f"❌ Task {task_id} not found")
             return False
-
         old_priority = task.priority
-        if old_priority == new_priority.lower():
-            print(f"Task {task_id} already has priority: {new_priority}")
-            return True
-
-        # Update task priority
-        task.priority = new_priority.lower()
-
-        # Move file to new priority directory
-        self._move_task_file(task, task.priority)
-
-        # Update active file
-        self._update_active_file()
-
+        try:
+            source = self.todos_dir / old_priority / self._task_filename(task.id)
+            if old_priority not in {'high', 'medium', 'low'} or not source.is_file():
+                print('❌ Active task source missing or invalid')
+                return False
+            if old_priority == new_priority:
+                print(f"Task {task_id} already has priority: {new_priority}")
+                return True
+            if not self._move_task_file(task, new_priority):
+                return False
+            self._update_active_file()
+        except (OSError, ValueError) as e:
+            print(f"❌ Could not update priority: {e}")
+            return False
         print(f"✅ Updated priority: {task.title} ({old_priority} → {new_priority})")
         return True
 
@@ -375,14 +421,16 @@ def main():
                 print("Usage: complete <task_id>")
                 return
 
-            manager.complete_task(sys.argv[2])
+            if not manager.complete_task(sys.argv[2]):
+                sys.exit(1)
 
         elif command == "priority":
             if len(sys.argv) < 4:
                 print("Usage: priority <task_id> <high|medium|low>")
                 return
 
-            manager.update_task_priority(sys.argv[2], sys.argv[3])
+            if not manager.update_task_priority(sys.argv[2], sys.argv[3]):
+                sys.exit(1)
 
         elif command == "status":
             summary = manager.get_status_summary()
