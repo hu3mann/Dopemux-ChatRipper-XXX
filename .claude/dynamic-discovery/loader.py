@@ -54,6 +54,10 @@ class ContextBudgetManager:
             return True
         return False
 
+    def release(self, tokens: int):
+        """Release a reservation that did not result in activation."""
+        self.reserved_tokens -= tokens
+
     def commit(self, tokens: int):
         """Commit reserved tokens to usage"""
         self.current_usage += tokens
@@ -144,6 +148,7 @@ class ConstrainedDynamicLoader:
         Returns list of activated tools for the request
         """
         start_time = time.time()
+        unused_reservation = 0
 
         try:
             # Match patterns against request
@@ -167,9 +172,11 @@ class ConstrainedDynamicLoader:
                 return []
 
             # Check context budget
-            if not self.budget_manager.reserve(sum(t.activation_cost for t in candidates)):
+            activation_cost = sum(tool.activation_cost for tool in candidates)
+            if not self.budget_manager.reserve(activation_cost):
                 print("⚠️  Insufficient context budget for dynamic activation")
                 return self.get_fallback_tools()
+            unused_reservation = activation_cost
 
             # Activate tools with health checks
             activated_tools = await self.activate_tools(candidates)
@@ -177,6 +184,7 @@ class ConstrainedDynamicLoader:
             # Track activation
             for tool in activated_tools:
                 self.budget_manager.track_dynamic_tool(tool.tool_name, tool.activation_cost)
+                unused_reservation -= tool.activation_cost
                 self.activation_history.append({
                     'tool': tool.tool_name,
                     'activation_time': time.time() - start_time,
@@ -190,6 +198,9 @@ class ConstrainedDynamicLoader:
         except Exception as e:
             print(f"❌ Dynamic discovery error: {e}")
             return []
+        finally:
+            if unused_reservation:
+                self.budget_manager.release(unused_reservation)
 
     async def match_patterns(self, text: str) -> List[PatternMatch]:
         """Match request text against activation patterns"""

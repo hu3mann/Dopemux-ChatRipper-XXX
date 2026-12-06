@@ -291,3 +291,20 @@ class TestDifferentialPrivacy:
         
         # Results should be identical with same seed
         assert abs(result1.value - result2.value) < 1e-10
+
+    def test_histogram_preserves_positive_noisy_bin_values(self, monkeypatch):
+        """Check synthetic histogram arithmetic above the nonnegative floor."""
+        engine = DifferentialPrivacyEngine(random_seed=42)
+        monkeypatch.setattr(
+            engine, "_generate_laplace_noise",
+            lambda scale, size=None: np.full(size, 0.5),
+        )
+
+        result = engine.histogram_query(
+            [{'score': 0.25}, {'score': 1.25}],
+            StatisticalQuery('histogram', 'score', bin_config={'bins': [0, 1, 2]}),
+            PrivacyBudget(epsilon=1.0),
+        )
+
+        assert result.value == [1.5, 1.5]
+        assert result.noise_scale == 2.0
