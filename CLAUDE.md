@@ -17,11 +17,10 @@ Produce **small, correct patches** that build and pass first run, leveraging **M
 
 **User = default_user**
 
-1. On every interaction, retrieve all relevant memory
+1. Retrieve relevant memory when the task needs it
 2. Store new facts (identity, behavior, preferences, goals, relationships)
 3. Use **OpenMemory** for personal/long-term preferences; **ConPort** for project decisions, notes, and summaries *(server-memory & memory-bank retired)*
-4. Use **sequential_thinking** for multi-step reasoning
-5. Keep queries concise
+4. Keep queries concise
 
 ## MCP Servers Available
 
@@ -81,17 +80,15 @@ See `.claude/hooks/README.md` for matcher examples (include both `mcp__claude-co
 
 ---
 
-## Tool Selection Priority (MANDATORY)
+## Tool Selection Priority
 
-**ALWAYS use the best tool for the task - never resort to basic bash commands when sophisticated tools are available:**
+**Prefer these tools where they fit; basic bash is fine when it is simpler:**
 
 1. **File Discovery & Analysis**: Use `mcp__serena__list_dir`, `mcp__serena__find_file`, `Glob` - NOT `find`, `ls`
 2. **Code Search**: Use `mcp__claude-context__search_code`, `Grep` - NOT `grep`, `rg` via bash  
 3. **Content Analysis**: Use `mcp__serena__search_for_pattern`, `mcp__serena__read_file` - NOT `cat`, `head`, `tail`
 4. **Symbol Operations**: Use `mcp__serena__find_symbol`, `mcp__serena__get_symbols_overview` - NOT manual code inspection
 5. **Repository Operations**: Use semantic tools first, bash only for git commands and operations the sophisticated tools cannot handle
-
-**Enforcement**: This is a hard requirement - using basic bash commands when better tools exist is a workflow violation.
 
 ## MCP Server Token Budget Management (CRITICAL)
 
